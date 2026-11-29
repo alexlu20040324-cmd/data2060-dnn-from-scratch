@@ -80,7 +80,42 @@ class NeuralNetwork:
         return np.argmax(self.predict_proba(X), axis=1)
 
     def loss(self, P, Y):
-        raise NotImplementedError("Member B will integrate mean cross-entropy loss")
+        """Mean categorical cross-entropy. P: (n, K) probabilities, Y: (n, K) one-hot."""
+        P = np.asarray(P, dtype=np.float64)
+        Y = np.asarray(Y, dtype=np.float64)
+        if P.ndim != 2 or P.shape != Y.shape:
+            raise ValueError(f"P and Y must be 2-D with equal shapes. Instead, received {P.shape} and {Y.shape}")
+        if P.shape[0] == 0:
+            raise ValueError("P must contain at least one sample")
+        n = P.shape[0]
+        # clip only guards log(0); it does not affect normal probabilities
+        return float(-np.sum(Y * np.log(np.clip(P, 1e-15, 1.0))) / n)
 
     def backward(self, Y):
-        raise NotImplementedError("Member B will integrate backpropagation")
+        """Backprop through softmax + mean cross-entropy + ReLU hidden layers.
+        Uses the caches from most recent forward() call.
+        Returns (dW, db) (these have the same structure/shapes as (weights, biases).)
+        """
+        if not self.activations or not self.pre_activations:
+            raise RuntimeError("call forward() before backward()")
+        Y = np.asarray(Y, dtype=np.float64)
+        P = self.activations[-1]
+        if Y.shape != P.shape:
+            raise ValueError(f"Y must have shape {P.shape}. Instead, received {Y.shape}")
+
+        n = P.shape[0]
+        L = len(self.weights)
+        dW = [None] * L
+        db = [None] * L
+
+        # softmax + cross-entropy combined
+        dZ = (P - Y) / n
+        for l in range(L - 1, -1, -1):
+            A_prev = self.activations[l] # input to layer l
+            dW[l] = A_prev.T @ dZ # (n_in, n_out)
+            db[l] = dZ.sum(axis=0) # (n_out,)
+            if l > 0:
+                dA = dZ @ self.weights[l].T # gradient w.r.t. previous activation
+                dZ = dA * (self.pre_activations[l - 1] > 0) # derivative of the ReLU function
+                # l - 1 is the Z whose ReLU produced activations[l], used for ReLU here
+        return dW, db
